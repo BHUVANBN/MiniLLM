@@ -4,39 +4,40 @@ MiniLLM is a fully offline AI assistant. Chat with a local Large Language Model 
 **Ollama**, ask questions about your own PDFs, text and Markdown files (answers are
 grounded in your documents and cite file and page), and talk to it with your voice.
 
-## 🌟 Features
+## Features
 
 - **Offline by default**: chat, document indexing, speech recognition and speech synthesis all run locally. No API keys.
 - **Document Q&A (RAG)**: PDF, TXT and Markdown files, or whole folders (recursive), are chunked,
   embedded with SentenceTransformers and searched with ChromaDB. Answers cite their sources
   (`report.pdf (pp. 4, 16)`).
-- **Fast**: the model is loaded onto the GPU (if any) at startup, so answers start in well under a second
-  on a laptop GPU; follow-up questions about documents ("summarize that") retrieve the right passages.
-- **Conversation memory** and **saved chats**: follow-up questions work; chats are kept in
-  `~/.minillm` and can be reopened, renamed, deleted or exported to Markdown (desktop and web share them).
+- **Low latency**: the model is loaded into memory (GPU when available) at startup; on a laptop GPU,
+  answers begin in under one second. Follow-up questions about documents ("summarize that") are
+  resolved against the previous question for retrieval.
+- **Conversation memory and saved chats**: chats are stored in `~/.minillm` and can be reopened,
+  renamed, deleted or exported to Markdown. The desktop and web interfaces share them.
 - **Streaming answers rendered as Markdown**: headings, lists, tables, code blocks, links.
-- **Stop, regenerate, copy, read aloud** on every answer.
+- **Answer actions**: stop, regenerate, copy and read aloud.
 - **Voice chat**
-  - Push-to-talk (**F2** or 🎤): recording starts when you speak and stops when you pause, with a live level meter.
+  - Push-to-talk (**F2** or the microphone button): recording starts when you speak and stops when you pause, with a live level meter.
   - Natural **Piper** neural voices (11 voices, several languages), downloaded in-app; system voice as fallback.
-  - Replies are **spoken while they stream**, sentence by sentence — no waiting for the full answer.
-  - **Hands-free mode**: after each spoken reply MiniLLM listens again, for a real back-and-forth conversation.
+  - Replies are spoken sentence by sentence while they are generated.
+  - **Hands-free mode**: after each spoken reply, MiniLLM listens again for the next question.
   - Speech recognition with **Whisper** (faster-whisper), fully offline. No PortAudio/PyAudio needed on Linux.
-- **Looks like your desktop**: follows the operating system's theme. On GNOME/Ubuntu it reads the
-  installed GTK theme (e.g. Yaru, Adwaita), accent colour, **icon theme** (symbolic icons, tinted like
-  GTK does), **corner radii**, fonts and text size, and updates live
-  when you change them in Settings. Dark and light themes are also built in (**Ctrl+T** cycles system → dark → light).
+- **System theme integration**: the desktop app follows the operating system's appearance. On
+  GNOME/Ubuntu it reads the installed GTK theme (e.g. Yaru, Adwaita): colours, accent colour,
+  corner radii, icon theme, fonts and text scaling, and applies changes while running. Built-in
+  dark and light themes are also available (**Ctrl+T** cycles system, dark and light).
 - **Three interfaces**: desktop app (Tkinter), web app (Gradio, with mic and spoken replies; also themed
   after the desktop), terminal chat.
 
-## 🚀 Quick Start
+## Quick Start
 
 ### 1. Prerequisites
 - **Python 3.10+** (desktop app also needs Tk: `sudo apt-get install python3-tk` on Debian/Ubuntu)
 - **Ollama**: [install it](https://ollama.com/) (Linux: `curl -fsSL https://ollama.com/install.sh | sh`).
   MiniLLM starts the Ollama server itself and offers to download the model (`llama3.2`, ~2 GB) on first run.
 
-### 2. Run (easiest)
+### 2. Run with the launcher (recommended)
 ```bash
 ./run_minillm.sh          # desktop app
 ./run_minillm.sh web      # web app at http://127.0.0.1:7860
@@ -45,10 +46,11 @@ grounded in your documents and cite file and page), and talk to it with your voi
 ./run_minillm.sh shortcut # add MiniLLM to your applications menu (Linux)
 ./run_minillm.sh test     # run the tests
 ```
-On first run (do it once from a terminal) the script creates `.venv/`, installs CPU-only PyTorch
-and `requirements.txt`, starts `ollama serve` if needed and pulls the model if it's missing.
+The first run should be started from a terminal. The script creates `.venv/`, installs CPU-only
+PyTorch and `requirements.txt`, starts `ollama serve` if required and downloads the model if it is
+not installed.
 
-### 3. Or install manually
+### 3. Manual installation
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 # CPU-only machines: the CPU build of PyTorch is much smaller
@@ -61,30 +63,32 @@ python web_app.py [--port 7860]           # web
 python universal_chatbot.py --doc data/   # terminal, with a folder preloaded
 ```
 
-> One-time downloads (then everything works without internet — once cached, MiniLLM loads these
-> models without contacting the network at all): the embedding model
-> (`all-MiniLM-L6-v2`, ~90 MB) when you first index a document, the Whisper model
-> (`base.en`, ~140 MB) when you first talk, and a Piper voice (~60 MB).
+> **One-time downloads.** The embedding model (`all-MiniLM-L6-v2`, ~90 MB) is downloaded when the
+> first document is indexed, the Whisper model (`base.en`, ~140 MB) on first voice input, and a Piper
+> voice (~60 MB) on first speech output. Once cached, these models are loaded without any network access.
 
-## 🎙️ Voice
+## Voice
 
 | | Linux | Windows / macOS |
 |---|---|---|
-| Microphone | `arecord` (alsa-utils) or `pw-record` — no compiled libraries | `sounddevice` |
+| Microphone | `arecord` (alsa-utils) or `pw-record`; no compiled libraries required | `sounddevice` |
 | Playback | `pw-play` / `paplay` / `aplay` | `sounddevice` / `winsound` / `afplay` |
 | Recognition | faster-whisper (offline) | faster-whisper (offline) |
 | Voice | Piper neural, or system voice (espeak-ng) | Piper neural, or system voice |
 
-In the desktop app:
-- **F2** or 🎤 — start talking; pause (or click ✓ Done) to send. **Esc** cancels / stops speech.
-- **🔊 Read replies** — read every answer aloud. **🔁 Hands-free** — keep the conversation going by voice.
-- **⚙ Settings** — choose and download voices, speed, volume, microphone, recognition model and language; **▶ Test voice**.
-  Also: theme (System / Dark / Light), creativity, document chunks and conversation memory.
-- If the microphone input is overloaded or muted, the voice bar says so straight away (see Troubleshooting).
+Desktop app:
+- **F2** or the microphone button starts recording; recording ends after a pause or when **Done**
+  is clicked. **Esc** cancels recording or stops speech output.
+- **Read replies** reads every answer aloud. **Hands-free** listens again after each spoken reply.
+- **Settings** provides voice selection and download, speech rate, volume, microphone, recognition
+  model and language, a voice test, the theme (System, Dark or Light), and answer settings
+  (creativity, document chunks, conversation memory).
+- Microphone problems (overloaded or muted input) are reported in the voice bar; see Troubleshooting.
 
-In the web app, record with the 🎤 box (stopping the recording sends it) and tick **Read replies aloud**.
+Web app: record with the microphone input (the recording is sent when it is stopped) and enable
+**Read replies aloud**.
 
-## ⌨️ Desktop shortcuts
+## Desktop Shortcuts
 
 | Key | Action | Key | Action |
 |---|---|---|---|
@@ -92,22 +96,22 @@ In the web app, record with the 🎤 box (stopping the recording sends it) and t
 | F2 | talk | Esc | stop generating / speaking / listening |
 | Ctrl+N | new chat | Ctrl+R | regenerate last answer |
 | Ctrl+O | open file | Ctrl+Shift+O | open folder |
-| Ctrl+E | export chat | Ctrl+T | theme: system → dark → light |
+| Ctrl+E | export chat | Ctrl+T | cycle theme (system, dark, light) |
 | Ctrl+, | settings | Ctrl+L | focus the input |
 
-Right-click a chat in the sidebar to rename, export or delete it; right-click (or double-click) your own message to copy or edit & resend it.
+Right-click a saved chat in the sidebar to rename, export or delete it. Right-click (or double-click) one of your own messages to copy it or to edit and resend it.
 
-## 🖥️ Interfaces at a glance
+## Interfaces at a Glance
 
 | Action | Desktop | Web | Terminal |
 |---|---|---|---|
-| Load a file / folder | 📄 Open file… / 📁 Open folder… | Upload, or type a path | `/load <path>` |
-| Chat about documents | 📄 Documents (auto after loading) | Document chat | `/mode doc` |
-| Normal chat | 💬 Chat | General chat | `/mode general` |
-| New conversation | ＋ New chat | ＋ New chat | `/clear` |
-| Switch model | Model dropdown (or *Other model…* to type any name; missing models are offered for download) | Model dropdown + Download | `--model mistral` |
+| Load a file / folder | Open file… / Open folder… | Upload, or type a path | `/load <path>` |
+| Chat about documents | Documents (automatic after loading) | Document chat | `/mode doc` |
+| Normal chat | Chat | General chat | `/mode general` |
+| New conversation | New chat | New chat | `/clear` |
+| Switch model | Model drop-down (*Other model…* accepts any name; missing models are offered for download) | Model drop-down and Download | `--model mistral` |
 
-## 🛠️ Configuration
+## Configuration
 
 Preferences changed in the app are saved to `~/.minillm/settings.json` (set `MINILLM_HOME` to move it).
 Defaults can also be set in a `.env` file (copy `.env.example`):
@@ -125,7 +129,7 @@ Defaults can also be set in a `.env` file (copy `.env.example`):
 | `STT_ENGINE` | auto | `whisper`, `sphinx` or `google` (online, needs `ALLOW_ONLINE_STT=true`) |
 | `MINILLM_HOME` | `~/.minillm` | Settings, saved chats and downloaded voices |
 
-## 📂 Project Structure
+## Project Structure
 
 ```
 universal_chatbot.py   Core: Ollama chat (streaming, memory, stop), document loading, ChromaDB retrieval, terminal chat
@@ -134,7 +138,7 @@ markdown_render.py     Markdown parser + self-sizing Tk text widget
 voice_chat.py          Mic capture + voice activity detection, Whisper STT, Piper/system TTS, streaming speech
 app_state.py           Saved settings and conversations (~/.minillm)
 system_theme.py        Reads the desktop theme (GTK colours, accent, radii, icon theme, fonts, text scale) and watches for changes
-ui_kit.py              Desktop icon-theme loader (SVG → cached PNG) and anti-aliased rounded buttons/cards for Tk
+ui_kit.py              Desktop icon-theme loader (SVG rendered to cached PNG) and anti-aliased rounded widgets for Tk
 web_app.py             Web app (Gradio 5/6) with voice
 run_minillm.sh         Launcher (venv, CPU PyTorch, Ollama start + model pull, voice setup, menu shortcut)
 assets/                App icon
@@ -142,33 +146,34 @@ tests/                 Pytest suite (fake models and audio; no Ollama or microph
 data/                  Sample document (a cryptography textbook chapter)
 ```
 
-## 🧪 Tests
+## Tests
 ```bash
 pip install -r requirements-dev.txt
 pytest -q
 ```
 
-## ❓ Troubleshooting
+## Troubleshooting
 
-- **"Ollama is not installed"**: install it from https://ollama.com (no admin rights? unpack the
-  Linux release into `~/.local/ollama` and link `~/.local/bin/ollama` — MiniLLM finds it there).
-- **"Cannot reach Ollama"**: MiniLLM tries `ollama serve` itself; if that fails, run it manually and check its output.
-- **"Model 'x' is not installed"**: accept the download prompt, `ollama pull x`, or pick an installed model.
-- **Slow answers**: try a smaller model (`ollama pull llama3.2:1b`, then pick it in the dropdown).
-- **"No text could be extracted"**: the PDF is probably scanned images; run OCR on it first.
-- **🎤 is greyed out**: hover it to see what's missing; usually `./run_minillm.sh voice`
-  (and on Linux `sudo apt-get install alsa-utils`).
-- **"No speech detected"**: check the microphone in ⚙ Settings; speak within 8 seconds of pressing F2.
-- **"Your microphone is overloaded"**: the input gain is so high that the mic records full-scale
-  noise even in silence (common on laptops at 100 % input volume, where the hardware mic boost
-  is maxed out). Lower the input volume to about 40–60 % in Settings → Sound → Input, or run
-  `wpctl set-volume @DEFAULT_AUDIO_SOURCE@ 0.45`. If the level meter then barely moves when you talk, raise it a little.
+- **"Ollama is not installed"**: install it from https://ollama.com. Without administrator rights,
+  unpack the Linux release into `~/.local/ollama` and link `~/.local/bin/ollama`; MiniLLM looks there.
+- **"Cannot reach Ollama"**: MiniLLM starts `ollama serve` automatically. If that fails, run it manually and check its output.
+- **"Model 'x' is not installed"**: accept the download prompt, run `ollama pull x`, or select an installed model.
+- **Slow answers**: use a smaller model (`ollama pull llama3.2:1b`, then select it in the drop-down).
+- **"No text could be extracted"**: the PDF most likely contains scanned images; apply OCR first.
+- **The microphone button is disabled**: its tooltip names the missing component. Usually
+  `./run_minillm.sh voice` resolves it (on Linux, also `sudo apt-get install alsa-utils`).
+- **"No speech detected"**: check the microphone selection in Settings and start speaking within 8 seconds.
+- **"Your microphone is overloaded"**: the input gain is so high that the microphone records
+  full-scale noise even in silence. This is common on laptops at 100 % input volume, where the
+  hardware microphone boost is at its maximum. Lower the input volume to 40–60 % (GNOME:
+  Settings > Sound > Input) or run `wpctl set-volume @DEFAULT_AUDIO_SOURCE@ 0.45`. If the level
+  meter then barely responds to speech, raise the volume slightly.
 - **"The microphone sends no sound"**: the input is muted or the wrong device is selected
-  (Settings → Sound → Input, and the microphone choice in MiniLLM's ⚙ Settings).
-- **Robotic voice**: choose *Piper neural voice* in Settings and download a voice.
-- **Icons look wrong after changing the icon theme**: delete `~/.cache/minillm/icons` (rendered
-  icons are cached there) and restart. Without an icon theme (Windows/macOS) text symbols are used.
-- Logs are written to `universal_chatbot.log` next to the app.
+  (GNOME: Settings > Sound > Input; in MiniLLM: Settings > Microphone).
+- **Synthetic-sounding voice**: select *Piper neural voice* in Settings and download a voice.
+- **Outdated icons after an icon theme change**: delete the icon cache `~/.cache/minillm/icons`
+  and restart. Where no icon theme is available (Windows, macOS), text symbols are used.
+- **Logs**: written to `universal_chatbot.log` in the application directory.
 
-## 📝 License
-MIT License. Free to use and modify.
+## License
+Released under the MIT License.
