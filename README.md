@@ -4,6 +4,16 @@ MiniLLM is a fully offline AI assistant. Chat with a local Large Language Model 
 **Ollama**, ask questions about your own PDFs, text and Markdown files (answers are
 grounded in your documents and cite file and page), and talk to it with your voice.
 
+## Demo
+
+![MiniLLM demo: chat, document Q&A with page citations, voice chat, hands-free mode, themes and settings](docs/demo.gif)
+
+*The web app (`./run_minillm.sh web`) running `llama3.2` locally: a chat with a streamed code
+answer, loading a PDF and asking about it (answers cite their pages), a follow-up question,
+asking by voice with spoken replies, a hands-free conversation, saved chats, light/dark themes
+and settings. The preview above is silent and runs at 2× speed.
+**[▶ Download the narrated video with sound (MP4, 2:51, 5.8 MB)](https://github.com/BHUVANBN/MiniLLM/raw/main/docs/demo.mp4)**.*
+
 ## Features
 
 - **Offline by default**: chat, document indexing, speech recognition and speech synthesis all run locally. No API keys.
