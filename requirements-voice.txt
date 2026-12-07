@@ -1,0 +1,14 @@
+# Optional voice chat — everything runs offline.
+#
+# Linux needs no compiled audio library: the microphone is read with `arecord`
+# (alsa-utils) or `pw-record` (PipeWire), and audio plays with pw-play/paplay/aplay.
+# Windows / macOS: install sounddevice (included below) for microphone + playback.
+
+faster-whisper>=1.0      # speech recognition (Whisper, offline)
+piper-tts>=1.2           # natural neural voices (offline; ~60 MB per voice, downloaded once)
+pyttsx3>=2.90            # fallback system voice (espeak-ng on Linux, SAPI5 on Windows)
+sounddevice>=0.4; sys_platform != "linux"   # mic + playback on Windows / macOS
+
+# Optional alternatives:
+#   SpeechRecognition + pocketsphinx   -> offline PocketSphinx recognizer
+#   SpeechRecognition                  -> Google recognizer (online, needs ALLOW_ONLINE_STT=true)

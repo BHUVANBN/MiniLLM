@@ -34,3 +34,5 @@ ENV/
 *.log
 data/vector_store/
 data/chroma/
+.venv/
+.pytest_cache/
