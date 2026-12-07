@@ -21,7 +21,8 @@ grounded in your documents and cite file and page), and talk to it with your voi
   - Push-to-talk (**F2** or the microphone button): recording starts when you speak and stops when you pause, with a live level meter.
   - Natural **Piper** neural voices (11 voices, several languages), downloaded in-app; system voice as fallback.
   - Replies are spoken sentence by sentence while they are generated.
-  - **Hands-free mode**: after each spoken reply, MiniLLM listens again for the next question.
+  - **Hands-free mode**: after each spoken reply, MiniLLM listens again for the next question
+    (also after typed questions when replies are read aloud).
   - Speech recognition with **Whisper** (faster-whisper), fully offline. No PortAudio/PyAudio needed on Linux.
 - **System theme integration**: the desktop and web apps follow the operating system's appearance.
   On GNOME/Ubuntu they read the installed GTK theme (e.g. Yaru, Adwaita): colours, accent colour,
@@ -80,10 +81,12 @@ python universal_chatbot.py --doc data/   # terminal, with a folder preloaded
 Desktop app:
 - **F2** or the microphone button starts recording; recording ends after a pause or when **Done**
   is clicked. **Esc** cancels recording or stops speech output.
-- **Read replies** reads every answer aloud. **Hands-free** listens again after each spoken reply.
-- **Settings** provides voice selection and download, speech rate, volume, microphone, recognition
-  model and language, a voice test, the theme (System, Dark or Light), and answer settings
-  (creativity, document chunks, conversation memory).
+- **Read replies** reads every answer aloud. **Hands-free** listens again after each spoken reply,
+  so a conversation can continue without touching the keyboard.
+- **Settings** (**Ctrl+,**) provides voice selection and download, speech rate, volume, microphone,
+  recognition model and language, a voice test, the theme (System, Dark or Light), and answer
+  settings (creativity, document chunks, conversation memory). Sliders accept typed values and
+  can be reset to the value they had when the dialog was opened.
 - Microphone problems (overloaded or muted input) are reported in the voice bar; see Troubleshooting.
 
 The web app offers the same controls: the microphone button or **F2** records in the browser
@@ -113,6 +116,8 @@ Each saved chat in the sidebar has a three-dot menu (also available by right-cli
 | Chat about documents | Documents (automatic after loading) | Documents (automatic after loading) | `/mode doc` |
 | Normal chat | Chat | Chat | `/mode general` |
 | New conversation | New chat | New chat | `/clear` |
+| Rename / delete a chat | Three-dot menu or right-click on the chat | Three-dot menu on the chat | (not available) |
+| Export a chat | Three-dot menu, or **Ctrl+E** | Export button in the header (Markdown) | (not available) |
 | Switch model | Model drop-down (*Other model…* accepts any name; missing models are offered for download) | Model drop-down and Download | `--model mistral` |
 
 ## Configuration
@@ -142,12 +147,13 @@ markdown_render.py     Markdown parser + self-sizing Tk text widget
 voice_chat.py          Mic capture + voice activity detection, Whisper STT, Piper/system TTS, streaming speech
 app_state.py           Saved settings and conversations (~/.minillm)
 system_theme.py        Reads the desktop theme (GTK colours, accent, radii, icon theme, fonts, text scale) and watches for changes
-ui_kit.py              Desktop icon-theme loader (SVG rendered to cached PNG) and anti-aliased rounded widgets for Tk
+ui_kit.py              Icon-theme loader (SVG rendered to cached PNG; data URIs for the web) and anti-aliased Tk
+                       widgets: rounded frames and buttons, sliders, number boxes, radio/check options, drop-downs
 web_app.py             Web app (Gradio 5/6): desktop layout, browser voice input, spoken replies
 web_theme.py           Builds the web app's stylesheet from the desktop theme (palettes, radii, fonts, icons)
 assets/web_client.js   Web app browser script: theme mode, microphone recording, replies, shortcuts
 run_minillm.sh         Launcher (venv, CPU PyTorch, Ollama start + model pull, voice setup, menu shortcut)
-assets/                App icon
+assets/                App icon (also the web app's tab icon) and the web app's browser script
 tests/                 Pytest suite (fake models and audio; no Ollama or microphone needed)
 data/                  Sample document (a cryptography textbook chapter)
 ```
@@ -181,6 +187,9 @@ pytest -q
   settings. Browsers allow microphone access only on `localhost`/`127.0.0.1` or over HTTPS.
 - **Web app: replies are not spoken**: browsers block audio until the page has been clicked once;
   click anywhere on the page, then use **Read aloud** or enable **Read replies**.
+- **Web app shows an old layout after an update**: the stylesheet and page script are built when
+  the server starts. Stop the server (Ctrl+C), start it again, then reload the page
+  (Ctrl+Shift+R).
 - **Outdated icons after an icon theme change**: delete the icon cache `~/.cache/minillm/icons`
   and restart. Where no icon theme is available (Windows, macOS), text symbols are used.
 - **Logs**: written to `universal_chatbot.log` in the application directory.
