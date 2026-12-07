@@ -23,6 +23,7 @@ import shutil
 import subprocess
 import sys
 import tkinter as tk
+from tkinter import ttk
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
@@ -67,6 +68,8 @@ ICONS: Dict[str, Tuple[Tuple[str, ...], str]] = {
     "search": (("edit-find-symbolic", "system-search-symbolic"), "🔍"),
     "play": (("media-playback-start-symbolic",), "▶"),
     "download": (("folder-download-symbolic", "document-save-symbolic"), "⤓"),
+    "delete": (("user-trash-symbolic", "edit-delete-symbolic"), "🗑"),
+    "more": (("view-more-horizontal-symbolic", "view-more-symbolic", "open-menu-symbolic"), "⋯"),
 }
 
 _ICON_DIRS = [Path.home() / ".local/share/icons", Path.home() / ".icons",
@@ -106,7 +109,7 @@ def _whiten_svg(svg: str) -> str:
 class IconTheme:
     """Desktop icons, tinted to any colour, as Tk PhotoImages."""
 
-    def __init__(self, root: tk.Misc, theme: str = ""):
+    def __init__(self, root: Optional[tk.Misc], theme: str = ""):
         self.root = root
         self.theme = theme or "Adwaita"
         self.chain = self._inheritance_chain(self.theme)
@@ -164,6 +167,28 @@ class IconTheme:
             for name, (_, path) in found.items():
                 index.setdefault(name, path)
         return index
+
+    def svg_path(self, role: str) -> Optional[Path]:
+        """The theme's SVG file for an icon role (None if the theme has none)."""
+        if not self.chain:
+            return None
+        if self._index is None:
+            self._index = self._build_index()
+        for name in ICONS.get(role, ((), ""))[0]:
+            if name in self._index:
+                return self._index[name]
+        return None
+
+    def svg_data_uri(self, role: str) -> Optional[str]:
+        """The icon as a white SVG data URI, for use as a CSS mask (tinted by CSS colour)."""
+        path = self.svg_path(role)
+        if path is None:
+            return None
+        try:
+            svg = _whiten_svg(path.read_text(errors="replace"))
+        except OSError:
+            return None
+        return "data:image/svg+xml;base64," + base64.b64encode(svg.encode()).decode()
 
     def _mask_path(self, name: str, size: int) -> Path:
         return self.dir / f"{name}@{size}.png"
@@ -499,3 +524,359 @@ class RoundButton(RoundedFrame):
         if key in ("text",):
             return self._text
         return super().cget(key)
+
+
+# ---------------------------------------------------------------------- #
+# Form controls (Settings): slider, radio/check indicators, drop-down, number box
+# ---------------------------------------------------------------------- #
+def _hex_rgba(color: str, alpha: int = 255) -> Tuple[int, int, int, int]:
+    color = color.lstrip("#")
+    if len(color) == 3:
+        color = "".join(ch * 2 for ch in color)
+    return int(color[0:2], 16), int(color[2:4], 16), int(color[4:6], 16), alpha
+
+
+_indicator_cache: Dict[tuple, tk.PhotoImage] = {}
+
+
+def indicator_image(root: tk.Misc, kind: str, checked: bool, size: int, *, accent: str,
+                    border: str, fill: str, mark: str = "#ffffff") -> Optional[tk.PhotoImage]:
+    """Anti-aliased radio ("radio") or checkbox ("check") indicator."""
+    if Image is None:
+        return None
+    key = (str(root), kind, checked, size, accent, border, fill, mark)
+    if key in _indicator_cache:
+        return _indicator_cache[key]
+    ss = 4
+    d = size * ss
+    img = Image.new("RGBA", (d, d), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    w = max(ss, round(d * 0.09))  # outline width
+    if kind == "radio":
+        if checked:
+            draw.ellipse((0, 0, d - 1, d - 1), fill=_hex_rgba(accent))
+            r = d * 0.2
+            draw.ellipse((d / 2 - r, d / 2 - r, d / 2 + r, d / 2 + r), fill=_hex_rgba(mark))
+        else:
+            draw.ellipse((0, 0, d - 1, d - 1), fill=_hex_rgba(border))
+            draw.ellipse((w, w, d - 1 - w, d - 1 - w), fill=_hex_rgba(fill))
+    else:
+        rad = round(d * 0.22)
+        if checked:
+            draw.rounded_rectangle((0, 0, d - 1, d - 1), rad, fill=_hex_rgba(accent))
+            pts = [(d * 0.24, d * 0.52), (d * 0.43, d * 0.70), (d * 0.77, d * 0.32)]
+            draw.line(pts, fill=_hex_rgba(mark), width=max(ss, round(d * 0.12)), joint="curve")
+        else:
+            draw.rounded_rectangle((0, 0, d - 1, d - 1), rad, fill=_hex_rgba(border))
+            draw.rounded_rectangle((w, w, d - 1 - w, d - 1 - w), max(1, rad - w),
+                                   fill=_hex_rgba(fill))
+    photo = png_photo(root, img.resize((size, size), Image.LANCZOS))
+    _indicator_cache[key] = photo
+    return photo
+
+
+class ChoiceButton(RoundButton):
+    """A radio option or checkbox drawn as a rounded pill with an indicator, as in GTK/web."""
+
+    def __init__(self, parent, icons, *, text: str, variable: tk.Variable, value=True,
+                 kind: str = "radio", colors: Dict[str, str], font=None, size: int = 16,
+                 radius: int = 6, command: Optional[Callable] = None):
+        self.var, self.value, self.kind, self.colors = variable, value, kind, colors
+        self.size, self._user_command = size, command
+        bg = parent.cget("bg")
+        super().__init__(parent, icons, text=text, command=self._toggle, fill=bg,
+                         hover=colors["chip_hover"], fg=colors["text"], muted=colors["muted"],
+                         font=font, radius=radius, padx=10, pady=5, stretch=False)
+        self._base = bg
+        self._trace = variable.trace_add("write", lambda *a: self.refresh())
+        self.bind("<Destroy>", self._untrace, add="+")
+        self.refresh()
+
+    def _untrace(self, e):
+        if e.widget is self:
+            try:
+                self.var.trace_remove("write", self._trace)
+            except tk.TclError:
+                pass
+
+    def selected(self) -> bool:
+        try:
+            v = self.var.get()
+        except tk.TclError:
+            return False
+        return bool(v) if self.kind == "check" else v == self.value
+
+    def _toggle(self):
+        if self.kind == "check":
+            self.var.set(not self.selected())
+        else:
+            self.var.set(self.value)
+        if self._user_command:
+            self._user_command()
+
+    def _icon_image(self):
+        c = self.colors
+        return indicator_image(self, self.kind, self.selected(), self.size, accent=c["button"],
+                               border=c["muted"], fill=c["input_bg"], mark=c["button_text"])
+
+    def refresh(self):
+        if not self.winfo_exists():
+            return
+        on = self.selected()
+        self.set_fill(self.colors["sidebar_active"] if on and self.kind == "radio" else self._base)
+        self.set_text()
+
+
+class Slider(tk.Canvas):
+    """A horizontal slider: rounded track, accent fill and a round thumb (anti-aliased)."""
+
+    def __init__(self, parent, variable: tk.Variable, lo: float, hi: float, step: float, *,
+                 colors: Dict[str, str], scale: float = 1.0, command: Optional[Callable] = None):
+        self.h = round(22 * scale)
+        super().__init__(parent, height=self.h, bg=parent.cget("bg"), highlightthickness=0,
+                         bd=0, cursor="hand2", takefocus=1)
+        self.var, self.lo, self.hi, self.step = variable, lo, hi, step
+        self.colors, self.s, self.command = colors, scale, command
+        self.pad = self.h // 2
+        self._img = None
+        self._thumb = None
+        self.bind("<Configure>", lambda e: self.redraw())
+        self.bind("<Button-1>", self._drag)
+        self.bind("<B1-Motion>", self._drag)
+        self.bind("<Left>", lambda e: self._nudge(-1))
+        self.bind("<Right>", lambda e: self._nudge(1))
+        self.bind("<Button-4>", lambda e: "break")
+        self.bind("<Button-5>", lambda e: "break")
+        self._trace = variable.trace_add("write", lambda *a: self.redraw())
+        self.bind("<Destroy>", self._untrace, add="+")
+
+    def _untrace(self, e):
+        if e.widget is self:
+            try:
+                self.var.trace_remove("write", self._trace)
+            except tk.TclError:
+                pass
+
+    def _value(self) -> float:
+        try:
+            return float(self.var.get())
+        except (tk.TclError, ValueError):
+            return self.lo
+
+    def _set(self, v: float):
+        v = round(round((v - self.lo) / self.step) * self.step + self.lo, 6)
+        v = max(self.lo, min(self.hi, v))
+        if isinstance(self.var, tk.IntVar):
+            v = int(round(v))
+        if v != self._value():
+            self.var.set(v)
+            if self.command:
+                self.command()
+
+    def _drag(self, e):
+        self.focus_set()
+        w = max(1, self.winfo_width() - 2 * self.pad)
+        self._set(self.lo + (e.x - self.pad) / w * (self.hi - self.lo))
+
+    def _nudge(self, d):
+        self._set(self._value() + d * self.step)
+        return "break"
+
+    def redraw(self):
+        if Image is None or not self.winfo_exists():
+            return
+        w, h = self.winfo_width(), self.h
+        if w < 10:
+            return
+        c, ss = self.colors, 4
+        frac = (self._value() - self.lo) / ((self.hi - self.lo) or 1)
+        img = Image.new("RGBA", (w * ss, h * ss), _hex_rgba(self.cget("bg")))
+        draw = ImageDraw.Draw(img)
+        th = max(4, round(6 * self.s)) * ss  # track thickness
+        y0, y1 = (h * ss - th) / 2, (h * ss + th) / 2
+        x0, x1 = self.pad * ss, (w - self.pad) * ss
+        xv = x0 + frac * (x1 - x0)
+        draw.rounded_rectangle((x0, y0, x1, y1), th / 2, fill=_hex_rgba(c["meter_bg"]))
+        draw.rounded_rectangle((x0, y0, max(xv, x0 + th), y1), th / 2, fill=_hex_rgba(c["button"]))
+        r = (h * ss) * 0.40
+        cy = h * ss / 2
+        draw.ellipse((xv - r - ss, cy - r - ss, xv + r + ss, cy + r + ss),
+                     fill=_hex_rgba("#000000", 50))  # soft edge
+        draw.ellipse((xv - r, cy - r, xv + r, cy + r), fill=_hex_rgba("#ffffff"))
+        self._img = png_photo(self, img.resize((w, h), Image.LANCZOS))
+        self.delete("all")
+        self.create_image(0, 0, image=self._img, anchor="nw")
+
+
+class NumberBox(RoundedFrame):
+    """A small rounded number field bound to a variable, with an optional reset button."""
+
+    def __init__(self, parent, variable: tk.Variable, lo: float, hi: float, *,
+                 colors: Dict[str, str], font=None, width: int = 6, decimals: int = 2,
+                 reset_to=None, icons: Optional[IconTheme] = None, icon_size: int = 14,
+                 radius: int = 6):
+        super().__init__(parent, fill=colors["input_bg"], radius=radius, border=colors["border"],
+                         padx=0, pady=0)
+        self.var, self.lo, self.hi, self.decimals = variable, lo, hi, decimals
+        self.text = tk.StringVar()
+        self.entry = tk.Entry(self.inner, textvariable=self.text, width=width, justify="center",
+                              bg=colors["input_bg"], fg=colors["text"], relief="flat", bd=0,
+                              highlightthickness=0, insertbackground=colors["text"], font=font)
+        self.entry.pack(side="left", padx=(6, 2), pady=3)
+        if reset_to is not None:
+            img = icons.get("regenerate", colors["muted"], icon_size) if icons else None
+            reset = tk.Label(self.inner, bg=colors["input_bg"], fg=colors["muted"], bd=0,
+                             cursor="hand2", image=img or "", text="" if img else "↺",
+                             padx=6)
+            reset.image = img
+            reset.pack(side="left", fill="y")
+            reset.bind("<Button-1>", lambda e: self.var.set(reset_to))
+            self.reset_btn = reset
+        self.entry.bind("<Return>", self._commit)
+        self.entry.bind("<FocusOut>", self._commit)
+        self._trace = variable.trace_add("write", lambda *a: self._show())
+        self.bind("<Destroy>", self._untrace, add="+")
+        self._show()
+
+    def _untrace(self, e):
+        if e.widget is self:
+            try:
+                self.var.trace_remove("write", self._trace)
+            except tk.TclError:
+                pass
+
+    def _show(self):
+        try:
+            v = float(self.var.get())
+        except (tk.TclError, ValueError):
+            return
+        if isinstance(self.var, tk.IntVar) or self.decimals == 0:
+            self.text.set(str(int(round(v))))
+        else:
+            self.text.set(f"{v:.{self.decimals}f}".rstrip("0").rstrip("."))
+
+    def _commit(self, _e=None):
+        try:
+            v = max(self.lo, min(self.hi, float(self.text.get().replace(",", "."))))
+            self.var.set(int(round(v)) if isinstance(self.var, tk.IntVar) else v)
+        except ValueError:
+            pass
+        self._show()
+
+
+class Dropdown(RoundButton):
+    """A rounded drop-down field; the list opens in a themed, scrollable popup."""
+
+    def __init__(self, parent, icons, *, variable: tk.StringVar, values: List[str],
+                 colors: Dict[str, str], font=None, radius: int = 6, icon_size: int = 16,
+                 rows: int = 10, command: Optional[Callable] = None):
+        self.var, self.values, self.colors, self.rows = variable, list(values), colors, rows
+        self.font, self._command = font, command
+        super().__init__(parent, icons, text=variable.get(), command=self.open,
+                         fill=colors["input_bg"], hover=colors["chip_hover"],
+                         fg=colors["text"], muted=colors["muted"], font=font, radius=radius,
+                         icon_size=icon_size, padx=12, pady=7, anchor="w", stretch=True,
+                         border=colors["border"])
+        caret_img = icons.get("dropdown", colors["muted"], icon_size) if icons else None
+        self.caret = tk.Label(self.inner, bg=colors["input_bg"], fg=colors["muted"], bd=0,
+                              image=caret_img or "", text="" if caret_img else "▾",
+                              padx=10, cursor="hand2")
+        self.caret.image = caret_img
+        self.caret.pack(side="right", fill="y", before=self.label)
+        for seq, fn in (("<Enter>", self._enter), ("<Leave>", self._leave),
+                        ("<Button-1>", self._click)):
+            self.caret.bind(seq, fn, add="+")
+        self._trace = variable.trace_add("write", lambda *a: self.set_text(variable.get()))
+        self.bind("<Destroy>", self._untrace, add="+")
+        self.popup = None
+
+    def _untrace(self, e):
+        if e.widget is self:
+            try:
+                self.var.trace_remove("write", self._trace)
+            except tk.TclError:
+                pass
+
+    def set_values(self, values: List[str]):
+        self.values = list(values)
+
+    def open(self):
+        if self.popup is not None or not self.values:
+            return self.close()
+        c = self.colors
+        top = self.winfo_toplevel()
+        self._prev_grab = top.grab_current()
+        pop = tk.Toplevel(self)
+        pop.overrideredirect(True)
+        pop.configure(bg=c["border"])
+        frame = tk.Frame(pop, bg=c["input_bg"])
+        frame.pack(fill="both", expand=True, padx=1, pady=1)
+        lb = tk.Listbox(frame, height=min(self.rows, len(self.values)), activestyle="none",
+                        bg=c["input_bg"], fg=c["text"], selectbackground=c["select_bg"],
+                        selectforeground=c["select_fg"], highlightthickness=0, bd=0,
+                        relief="flat", font=self.font, exportselection=False)
+        for v in self.values:
+            lb.insert("end", "  " + v)
+        lb.pack(side="left", fill="both", expand=True, pady=4)
+        if len(self.values) > self.rows:
+            sb = ttk.Scrollbar(frame, orient="vertical", command=lb.yview,
+                               style="M.Vertical.TScrollbar")
+            sb.pack(side="right", fill="y")
+            lb.configure(yscrollcommand=sb.set)
+        if self.var.get() in self.values:
+            i = self.values.index(self.var.get())
+            lb.selection_set(i)
+            lb.see(i)
+            lb.activate(i)
+        # hover highlight
+        lb.bind("<Motion>", lambda e: (lb.selection_clear(0, "end"),
+                                       lb.selection_set(lb.nearest(e.y))))
+
+        def choose(_e=None):
+            sel = lb.curselection()
+            if sel:
+                self.var.set(self.values[sel[0]])
+                if self._command:
+                    self._command()
+            self.close()
+
+        lb.bind("<ButtonRelease-1>", choose)
+        lb.bind("<Return>", choose)
+        pop.bind("<Escape>", lambda e: self.close())
+
+        def outside(e):
+            x, y = e.x_root, e.y_root
+            if not (pop.winfo_rootx() <= x < pop.winfo_rootx() + pop.winfo_width()
+                    and pop.winfo_rooty() <= y < pop.winfo_rooty() + pop.winfo_height()):
+                self.close()
+        pop.bind("<Button-1>", outside, add="+")
+        pop.update_idletasks()
+        w = self.winfo_width()
+        h = pop.winfo_reqheight()
+        x, y = self.winfo_rootx(), self.winfo_rooty() + self.winfo_height() + 2
+        if y + h > self.winfo_screenheight() - 10:
+            y = self.winfo_rooty() - h - 2
+        pop.geometry(f"{w}x{h}+{x}+{y}")
+        pop.deiconify()
+        try:
+            pop.grab_set()
+        except tk.TclError:
+            pass
+        lb.focus_set()
+        self.popup = pop
+
+    def close(self):
+        if self.popup is None:
+            return
+        try:
+            self.popup.grab_release()
+            self.popup.destroy()
+        except tk.TclError:
+            pass
+        self.popup = None
+        prev = getattr(self, "_prev_grab", None)
+        if prev is not None:
+            try:
+                prev.grab_set()
+            except tk.TclError:
+                pass

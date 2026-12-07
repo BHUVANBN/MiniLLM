@@ -318,6 +318,38 @@ def _detect_macos(app: SystemAppearance) -> None:
     app.font_family, app.font_size = "SF Pro Text", 13
 
 
+def detect_variants() -> Dict[str, "SystemAppearance"]:
+    """
+    The desktop theme in both modes: {"dark": ..., "light": ..., "system": <the active one>}.
+    For Yaru-sage-dark the light variant is Yaru-sage (and vice versa), so a dark/light
+    switch in the app still uses the theme's own colours.
+    """
+    import dataclasses
+    current = detect()
+    name = current.theme_name
+    if current.dark:
+        other = name[:-5] if name.lower().endswith("-dark") else ""
+    else:
+        other = name + "-dark" if name and any(_theme_dirs(name + "-dark")) else ""
+    counterpart = dataclasses.replace(current, dark=not current.dark, gtk={},
+                                      theme_name=other or name)
+    css = _read_theme_css(other) if other else ""
+    if css:
+        counterpart.gtk = parse_gtk_colors(css)
+        for key in ("button_radius", "card_radius", "entry_radius"):
+            counterpart.gtk.pop(key, None)
+        counterpart.accent = (counterpart.gtk.get("accent_color")
+                              or counterpart.gtk.get("theme_selected_bg_color") or current.accent)
+    dark, light = (current, counterpart) if current.dark else (counterpart, current)
+    return {"dark": dark, "light": light, "system": current}
+
+
+def fingerprint() -> str:
+    """Cheap summary of the appearance settings, to notice changes."""
+    keys = [_gsettings(k) or "" for k in WATCHED_KEYS]
+    return "|".join(keys)
+
+
 # ---------------------------------------------------------------------- #
 # Palette
 # ---------------------------------------------------------------------- #

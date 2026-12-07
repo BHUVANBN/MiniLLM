@@ -255,11 +255,12 @@ def test_web_interface_builds_and_chats(web):
     assert outputs[-1][0][-1] == {"role": "assistant", "content": "hi there"}
     assert len(app.store.list()) == 1  # chat saved
 
-    msg, _ = app.set_mode(web_app.MODE_DOCS)
-    assert "Load a document" in msg and app.chat_mode == "general"
+    ok, msg = app.set_mode(web_app.MODE_DOCS)
+    assert not ok and "Load a document" in msg and app.chat_mode == "general"
 
-    status, _, _ = app.upload_files([str(ROOT / "README.md")])
-    assert status.startswith("✅") and app.chat_mode == "pdf"
+    ok, status = app.upload_files([str(ROOT / "README.md")])
+    assert ok and status.startswith("Loaded") and app.chat_mode == "pdf"
+    assert "README.md" in app.banner_text()
     final = list(app.chat("what is this?"))[-1][0][-1]["content"]
     assert "Sources: README.md" in final
 
@@ -271,12 +272,11 @@ def test_web_regenerate_new_chat_and_export(web):
     assert [m["content"] for m in out] == ["hello", "second"]
     assert len(app.chatbot.history) == 2
 
-    path = app.export()["value"]
+    path = app.export_path()
     assert Path(path).read_text().count("hello") >= 1
 
     conv_id = app.conv.id
-    msgs, _ = app.new_chat()
-    assert msgs[0]["role"] == "assistant" and len(msgs) == 1 and app.chatbot.history == []
+    assert app.new_chat() == [] and app.chatbot.history == []
     reopened = app.open_chat(conv_id)
     assert [m["content"] for m in reopened] == ["hello", "second"]
     assert len(app.chatbot.history) == 2
@@ -352,3 +352,74 @@ def test_mic_startup_blip_is_skipped_but_dead_or_pinned_input_is_reported():
         record_utterance(iter([pinned] * 100), cancel=threading.Event(), finish=threading.Event())
     with pytest.raises(vc.NoSpeechError, match="no sound"):  # dead / muted input
         record_utterance(iter([silent] * 100), cancel=threading.Event(), finish=threading.Event())
+
+
+def test_web_theme_css_uses_both_palettes_and_icons():
+    import system_theme as st
+    import web_theme
+    dark = st.SystemAppearance(dark=True, accent="#637769", button_radius=6, card_radius=12)
+    light = st.SystemAppearance(dark=False, accent="#657b69", button_radius=6, card_radius=12)
+    css = web_theme.build_css({"dark": dark, "light": light, "system": dark})
+    assert "body.dark" in css and "body:not(.dark)" in css
+    assert st.build_palette(dark)["chat_bg"] in css and st.build_palette(light)["chat_bg"] in css
+    assert "--mi-r: 6px" in css and "--mi-rc: 12px" in css
+    assert ".mi-i-mic::before" in css and ".mi-i-send::before" in css
+    assert "fonts.googleapis" not in css  # offline: local fonts only
+    html = web_theme.theme_html({"dark": dark, "light": light, "system": dark})
+    assert html.startswith('<style id="mi-style">') and 'data-dark="1"' in html
+
+
+def test_web_theme_follows_desktop_changes(web, monkeypatch):
+    _, app = web
+    import system_theme
+    import web_theme
+    app.create_interface()
+    fp = {"v": "a"}
+    monkeypatch.setattr(system_theme, "fingerprint", lambda: fp["v"])
+    monkeypatch.setattr(web_theme, "theme_html", lambda: "<style>new</style>")
+    app._theme_fp = "a"
+    assert "value" not in app.theme_tick()  # unchanged: no update
+    fp["v"] = "b"
+    assert app.theme_tick()["value"] == "<style>new</style>"
+
+
+def test_web_voice_recording_is_transcribed(web, monkeypatch, tmp_path):
+    import base64
+    _, app = web
+
+    class FakeSTT:
+        available = True
+        def transcribe_file(self, path):
+            assert Path(path).read_bytes().startswith(b"RIFF")
+            return " hello there "
+
+    class FakeVoice:
+        stt = FakeSTT()
+        tts = None
+    app.voice = FakeVoice()
+    data = base64.b64encode(b"RIFF" + b"\0" * 40).decode()
+    assert app.transcribe_b64(data) == "hello there"
+    assert app.transcribe_b64("") == ""
+
+
+def test_web_chat_menu_rename_and_delete(web):
+    import json
+    _, app = web
+    list(app.chat("first chat"))
+    first = app.conv.id
+    app.new_chat()
+    list(app.chat("second chat"))
+    second = app.conv.id
+
+    app.chat_action(json.dumps({"action": "rename", "id": first, "title": "Renamed"}))
+    titles = {c["id"]: c["title"] for c in app.store.list()}
+    assert titles[first] == "Renamed" and app.conv.id == second  # other chat stays open
+
+    app.chat_action(json.dumps({"action": "rename", "id": second, "title": "Current"}))
+    assert app.conv.title == "Current"
+
+    app.chat_action(json.dumps({"action": "delete", "id": first}))
+    assert [c["id"] for c in app.store.list()] == [second] and app.conv.id == second
+    app.chat_action(json.dumps({"action": "delete", "id": second}))
+    assert app.store.list() == [] and app.conv.messages == []
+    app.chat_action("not json")  # ignored

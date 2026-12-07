@@ -28,7 +28,8 @@ from app_state import Conversation, ConversationStore, UserSettings
 from markdown_render import MarkdownText
 from universal_chatbot import Settings, UniversalChatbot, setup_logging
 import system_theme
-from ui_kit import ICONS, IconTheme, RoundButton, RoundedFrame, app_icon, bind_tree
+from ui_kit import (ICONS, ChoiceButton, Dropdown, IconTheme, NumberBox, RoundButton,
+                    RoundedFrame, Slider, app_icon, bind_tree)
 from voice_chat import PIPER_VOICES, WHISPER_MODELS, VoiceChat
 
 logger = logging.getLogger("minillm.ui")
@@ -991,6 +992,7 @@ class ChatGPTUI:
                               radius=self.button_radius, padx=10, pady=6, anchor="w",
                               stretch=True)
             row.pack(fill="x", pady=1)
+            self._add_row_menu_button(row, conv_id, current)
             bind_tree(row, "<Button-3>", lambda e, i=conv_id: self.on_conversation_menu(e, i))
             self._conv_ids.append(conv_id)
         self.conv_canvas.update_idletasks()
@@ -1011,6 +1013,44 @@ class ChatGPTUI:
         self.chatbot.set_history(conv.history())
         self.render_conversation()
         self.refresh_conversation_list()
+
+    def _add_row_menu_button(self, row, conv_id, current):
+        """Three-dot button on a chat row: opens Rename / Export / Delete.
+        Shown on the current chat and on the row under the pointer."""
+        c = self.colors
+        img = self.icon("more", c["text_dim"], small=True)
+        dots = tk.Label(row.inner, bg=row.fill, bd=0, padx=8, cursor="hand2",
+                        image=img or "", text="" if img else IconTheme.glyph("more"),
+                        fg=c["text_dim"], font=(self.font, 10))
+        dots.pack(side="right", fill="y", before=row.label)
+        Tooltip(dots, "Rename, export or delete", self)
+
+        def show(_e=None):
+            dots.configure(image=img or "", text="" if img else IconTheme.glyph("more"))
+
+        def hide(e=None):
+            if current:
+                return
+            if e is not None:
+                w = row.winfo_containing(e.x_root, e.y_root)
+                if w is not None and str(w).startswith(str(row)):
+                    return
+            dots.configure(image="", text="")
+
+        def open_menu(_e=None):
+            self._menu_conv_id = conv_id
+            x = dots.winfo_rootx()
+            y = dots.winfo_rooty() + dots.winfo_height()
+            self.conv_menu.tk_popup(x, y)
+            return "break"
+
+        dots.bind("<Button-1>", open_menu)
+        dots.bind("<Enter>", lambda e: (row._enter(e), show()), add="+")
+        dots.bind("<Leave>", lambda e: (row._leave(e), hide(e)), add="+")
+        bind_tree(row, "<Enter>", show)
+        bind_tree(row, "<Leave>", hide)
+        if not current:
+            hide()
 
     def on_conversation_menu(self, event, conv_id):
         self._menu_conv_id = conv_id
@@ -1158,7 +1198,9 @@ class ChatGPTUI:
         speak = (self.prefs.auto_speak or from_voice) and self.voice.can_speak
         if speak:
             self.voice.begin_speech()
-        self._relisten_after_speech = from_voice and self.prefs.hands_free
+        # Hands-free: listen again after the reply is spoken (as in the web app), whether
+        # the question was spoken or typed with "Read replies" on.
+        self._relisten_after_speech = (from_voice or speak) and self.prefs.hands_free
 
         def work():
             parts = []
@@ -1468,10 +1510,10 @@ class ChatGPTUI:
 
     def on_speaking_start(self):
         self.show_voice_bar("speaker", "Speaking…", self.colors["speak"])
-        self.voice_cancel.configure(text="■ Stop")
+        self.voice_cancel.set_text("Stop", icon="stop")
 
     def on_speaking_stop(self):
-        self.voice_cancel.configure(text="✕ Cancel")
+        self.voice_cancel.set_text("Cancel", icon="close")
         if self.voice_msg.cget("text") == "Speaking…":
             self.hide_voice_bar()
         if self._relisten_after_speech and self.prefs.hands_free and not self.busy:
@@ -1622,167 +1664,252 @@ class ChatGPTUI:
 
 
 class SettingsDialog:
+    """Settings in the same style as the web app: titled sections on rounded cards,
+    labels above controls, sliders with a number box and reset, pill radio options,
+    rounded drop-downs and a Cancel / Save footer."""
+
     def __init__(self, app: ChatGPTUI):
         self.app = app
         p = app.prefs
         c = app.colors
+        self.c = c
+        self.s = app.icon_px / 16  # UI scale
+        self.bg = c["chat_bg"]
+        self.card_bg = system_theme.mix(c["chat_bg"], c["text"], 0.035)
+        self.ctl = dict(c, input_bg=c["input_bg"] if c["input_bg"] != self.card_bg
+                        else system_theme.mix(c["input_bg"], c["text"], 0.05))
         self.win = tk.Toplevel(app.root)
         self.win.title("Settings")
-        self.win.configure(bg=c["bg"])
+        self.win.configure(bg=self.bg)
         self.win.transient(app.root)
-        self.win.resizable(False, False)
         self.win.bind("<Escape>", lambda e: self.cancel())
         self.win.protocol("WM_DELETE_WINDOW", self.cancel)
-        self.c = c
+        width = round(560 * self.s)
 
-        body = tk.Frame(self.win, bg=c["bg"])
-        body.pack(fill="both", expand=True, padx=22, pady=16)
+        tk.Label(self.win, text="Settings", bg=self.bg, fg=c["text"],
+                 font=(app.font, 14, "bold"), anchor="w").pack(fill="x", padx=24, pady=(18, 6))
+
+        # scrollable body
+        holder = tk.Frame(self.win, bg=self.bg)
+        holder.pack(fill="both", expand=True)
+        self.canvas = tk.Canvas(holder, bg=self.bg, highlightthickness=0, bd=0, width=width)
+        self.scrollbar = ttk.Scrollbar(holder, orient="vertical", command=self.canvas.yview,
+                                       style="M.Vertical.TScrollbar")
+        self.canvas.configure(yscrollcommand=self.scrollbar.set)
+        self.canvas.pack(side="left", fill="both", expand=True)
+        body = tk.Frame(self.canvas, bg=self.bg)
+        body_id = self.canvas.create_window(0, 0, window=body, anchor="nw")
+        self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(body_id, width=e.width))
+        body.bind("<Configure>", lambda e: self.canvas.configure(
+            scrollregion=self.canvas.bbox("all")))
+        # Bound on this window only: the chat's app-wide wheel handler must stay intact.
+        for seq in ("<Button-4>", "<Button-5>", "<MouseWheel>"):
+            self.win.bind(seq, self._wheel, add="+")
         self.body = body
-        self.row = 0
 
-        self.section("Appearance")
+        # -- Appearance
+        card = self.section("Appearance")
         self.theme = tk.StringVar(value=p.theme)
-        self.field("Theme", self.radio(self.theme, [("System", "system"), ("Dark", "dark"),
-                                                    ("Light", "light")]))
+        self.field(card, "Theme", self.radio(card, self.theme, [("System", "system"),
+                                                                ("Dark", "dark"),
+                                                                ("Light", "light")]))
 
-        self.section("Answers")
+        # -- Answers
+        card = self.section("Answers")
         self.temperature = tk.DoubleVar(value=p.temperature)
-        self.field("Creativity (temperature)", self.scale(self.temperature, 0.0, 1.5, 0.05))
+        self.slider(card, "Creativity (temperature)", self.temperature, 0.0, 1.5, 0.05)
         self.top_k = tk.IntVar(value=p.top_k)
-        self.field("Document chunks per question", self.spin(self.top_k, 1, 20))
+        self.slider(card, "Document chunks per question", self.top_k, 1, 20, 1)
         self.history = tk.IntVar(value=p.history_messages)
-        self.field("Conversation memory (messages)", self.spin(self.history, 0, 40))
+        self.slider(card, "Conversation memory (messages)", self.history, 0, 40, 1, last=True)
 
+        # -- Voice output
         voice = app.voice
-        self.section("Voice output")
+        card = self.section("Voice output")
         engines = [("Automatic", "auto"), ("Piper neural voice", "piper"),
                    ("System voice", "system")]
+        self._engines = dict(engines)
         self.engine = tk.StringVar(value=dict((v, k) for k, v in engines).get(p.tts_engine,
                                                                                "Automatic"))
-        self._engines = dict(engines)
-        self.field("Engine", self.combo(self.engine, [k for k, _ in engines]))
+        self.field(card, "Engine", self.dropdown(card, self.engine, [k for k, _ in engines]))
         installed = set(voice.piper.installed_voices())
-        self._piper_labels = {f"{'✓ ' if k in installed else '⤓ '}{v}": k
+        self._piper_labels = {f"{v}{'' if k in installed else '  (download)'}": k
                               for k, v in PIPER_VOICES.items()}
         for k in installed - set(PIPER_VOICES):
-            self._piper_labels[f"✓ {k}"] = k
+            self._piper_labels[k] = k
         current = next((lbl for lbl, k in self._piper_labels.items() if k == p.piper_voice),
                        next(iter(self._piper_labels)))
         self.piper_voice = tk.StringVar(value=current)
-        row = tk.Frame(body, bg=c["bg"])
-        self.combo(self.piper_voice, list(self._piper_labels), parent=row, width=34).pack(
-            side="left")
-        self.download_btn = app.flat_button(row, "Download", self.download_voice, size=9,
-                                            bg=c["input_bg"], hover=c["chip_hover"], pady=4,
-                                            icon="download", stretch=False,
-                                            border=c["border"])
-        self.download_btn.pack(side="left", padx=6)
-        self.field("Natural voice (Piper)", row)
-        self.dl_progress = ttk.Progressbar(body, style="M.Horizontal.TProgressbar",
-                                           length=300, maximum=1.0)
-        self.dl_label = tk.Label(body, text="", bg=c["bg"], fg=c["muted"], font=(app.font, 9))
-        self.row += 1
-        self.dl_label.grid(row=self.row, column=1, sticky="w")
+        row = tk.Frame(card, bg=self.card_bg)
+        self.voice_dd = self.dropdown(row, self.piper_voice, list(self._piper_labels))
+        self.voice_dd.pack(side="left", fill="x", expand=True)
+        self.download_btn = self.button(row, "Download", self.download_voice, icon="download")
+        self.download_btn.pack(side="left", padx=(8, 0))
+        self.field(card, "Natural voice (Piper, downloaded on first use)", row)
+        self.dl_row = tk.Frame(card, bg=self.card_bg)
+        self.dl_progress = ttk.Progressbar(self.dl_row, style="M.Horizontal.TProgressbar",
+                                           maximum=1.0)
+        self.dl_label = tk.Label(self.dl_row, text="", bg=self.card_bg, fg=c["muted"],
+                                 font=(app.font, 9), anchor="w")
+        self.dl_row_packed = False
 
         sys_voices = voice.get_voices() if voice.system_tts.available() else []
         self._sys_labels = {"Default": ""}
         self._sys_labels.update({name: vid for vid, name in sys_voices[:200]})
         cur_sys = next((n for n, v in self._sys_labels.items() if v == p.system_voice), "Default")
         self.sys_voice = tk.StringVar(value=cur_sys)
-        self.field("System voice", self.combo(self.sys_voice, list(self._sys_labels), width=34))
+        self.field(card, "System voice", self.dropdown(card, self.sys_voice,
+                                                       list(self._sys_labels)))
         self.rate = tk.DoubleVar(value=p.speech_rate)
-        self.field("Speed", self.scale(self.rate, 0.5, 2.0, 0.05))
+        self.slider(card, "Speech rate", self.rate, 0.5, 2.0, 0.05)
         self.volume = tk.DoubleVar(value=p.volume)
-        self.field("Volume", self.scale(self.volume, 0.0, 1.0, 0.05))
-        test = app.flat_button(body, "Test voice", self.test_voice, size=9,
-                               bg=c["input_bg"], hover=c["chip_hover"], pady=4, icon="play",
-                               stretch=False, border=c["border"])
-        self.field("", test)
+        self.slider(card, "Volume", self.volume, 0.0, 1.0, 0.05)
+        test_row = tk.Frame(card, bg=self.card_bg)
+        self.button(test_row, "Test voice", self.test_voice, icon="play").pack(side="left")
+        self.field(card, None, test_row, last=True)
 
-        self.section("Voice input")
+        # -- Voice input
+        card = self.section("Voice input")
         mics = voice.get_microphones() if voice.mic_backend else [("default", "System default")]
         self._mics = {label: dev for dev, label in mics}
         cur_mic = next((l for l, d in self._mics.items() if d == p.microphone), "System default")
         self.mic = tk.StringVar(value=cur_mic)
-        self.field("Microphone", self.combo(self.mic, list(self._mics), width=34))
+        self.field(card, "Microphone", self.dropdown(card, self.mic, list(self._mics)))
+        pair = tk.Frame(card, bg=self.card_bg)
+        pair.columnconfigure(0, weight=1, uniform="p")
+        pair.columnconfigure(1, weight=1, uniform="p")
         self.stt_model = tk.StringVar(value=p.stt_model)
-        self.field("Recognition model", self.combo(self.stt_model, WHISPER_MODELS))
         self.language = tk.StringVar(value=p.stt_language)
-        self.field("Language", self.combo(self.language, LANGUAGES))
-        tk.Label(body, text="“.en” models are English-only but faster and more accurate. "
-                            "Bigger models are more accurate but slower.",
-                 bg=c["bg"], fg=c["muted"], font=(app.font, 8), wraplength=360,
-                 justify="left").grid(row=self.row + 1, column=1, sticky="w")
-        self.row += 1
+        for col, (label, var, values) in enumerate((("Recognition model", self.stt_model,
+                                                     WHISPER_MODELS),
+                                                    ("Language", self.language, LANGUAGES))):
+            cell = tk.Frame(pair, bg=self.card_bg)
+            cell.grid(row=0, column=col, sticky="ew", padx=(0, 8) if col == 0 else (8, 0))
+            tk.Label(cell, text=label, bg=self.card_bg, fg=c["text"], font=(app.font, 10),
+                     anchor="w").pack(fill="x", pady=(0, 6))
+            self.dropdown(cell, var, values).pack(fill="x")
+        self.field(card, None, pair)
+        self.note(card, "“.en” models are English-only but faster and more accurate. "
+                        "Bigger models are more accurate but slower.", last=True)
 
-        self.section("Behaviour")
+        # -- Behaviour
+        card = self.section("Behaviour")
         self.auto_speak = tk.BooleanVar(value=p.auto_speak)
-        self.field("", self.check(self.auto_speak, "Read every answer aloud"))
         self.hands_free = tk.BooleanVar(value=p.hands_free)
-        self.field("", self.check(self.hands_free,
-                                  "Hands-free: after a spoken reply, listen again"))
-        status = tk.Label(body, text=voice.describe(), bg=c["bg"], fg=c["muted"],
-                          font=(app.font, 8), wraplength=520, justify="left")
-        self.row += 1
-        status.grid(row=self.row, column=0, columnspan=2, sticky="w", pady=(10, 0))
+        checks = tk.Frame(card, bg=self.card_bg)
+        self.check(checks, self.auto_speak, "Read every answer aloud").pack(anchor="w")
+        self.check(checks, self.hands_free,
+                   "Hands-free: after a spoken reply, listen again").pack(anchor="w", pady=(4, 0))
+        self.field(card, None, checks, last=True)
 
-        buttons = tk.Frame(self.win, bg=c["bg"])
-        buttons.pack(fill="x", padx=22, pady=(0, 16))
-        app.flat_button(buttons, "Save", self.save, bg=c["button"], fg=c["button_text"],
-                        hover=c["button_hover"], anchor="center", bold=True, padx=18,
-                        stretch=False).pack(side="right")
-        app.flat_button(buttons, "Cancel", self.cancel, bg=c["input_bg"],
-                        hover=c["chip_hover"], anchor="center", padx=18, stretch=False,
-                        border=c["border"]).pack(side="right", padx=8)
+        tk.Label(body, text=voice.describe(), bg=self.bg, fg=c["muted"], font=(app.font, 8),
+                 wraplength=width - 48, justify="left", anchor="w").pack(fill="x", padx=24,
+                                                                       pady=(12, 4))
+
+        # footer
+        foot = tk.Frame(self.win, bg=self.bg)
+        foot.pack(fill="x", padx=24, pady=(10, 18))
+        app.flat_button(foot, "Save", self.save, bg=c["button"], fg=c["button_text"],
+                        hover=c["button_hover"], anchor="center", bold=True, size=11,
+                        padx=34, pady=9, stretch=False).pack(side="right")
+        app.flat_button(foot, "Cancel", self.cancel, bg=self.bg, hover=c["chip_hover"],
+                        anchor="center", bold=True, size=11, padx=30, pady=9, stretch=False,
+                        border=c["border"] if c["border"] != self.bg else c["muted"]).pack(
+            side="right", padx=10)
 
         self.win.update_idletasks()
+        need = body.winfo_reqheight()
+        avail = int(app.root.winfo_screenheight() * 0.75) - 150
+        self.canvas.configure(height=min(need, max(240, avail)))
+        if need > avail:
+            self.scrollbar.pack(side="right", fill="y")
+        self.win.update_idletasks()
         x = app.root.winfo_rootx() + (app.root.winfo_width() - self.win.winfo_width()) // 2
-        y = app.root.winfo_rooty() + max(20, (app.root.winfo_height() - self.win.winfo_height()) // 2)
-        self.win.geometry(f"+{x}+{y}")
+        y = app.root.winfo_rooty() + max(20, (app.root.winfo_height()
+                                              - self.win.winfo_height()) // 2)
+        self.win.geometry(f"+{max(0, x)}+{max(0, y)}")
         self.win.grab_set()
 
     # widgets -----------------------------------------------------------
+    def _wheel(self, e):
+        if not self.win.winfo_exists() or not self.scrollbar.winfo_ismapped():
+            return
+        w = self.win.winfo_containing(e.x_root, e.y_root)
+        if w is None or w.winfo_toplevel() is not self.win:
+            return
+        step = -1 if getattr(e, "num", 0) == 4 or getattr(e, "delta", 0) > 0 else 1
+        self.canvas.yview_scroll(step * 3, "units")
+
     def section(self, title):
-        self.row += 1
-        tk.Label(self.body, text=title.upper(), bg=self.c["bg"], fg=self.c["muted"],
-                 font=(self.app.font, 8, "bold")).grid(row=self.row, column=0, columnspan=2,
-                                                        sticky="w", pady=(12, 4))
-
-    def field(self, label, widget):
-        self.row += 1
-        tk.Label(self.body, text=label, bg=self.c["bg"], fg=self.c["text"],
-                 font=(self.app.font, 10)).grid(row=self.row, column=0, sticky="w",
-                                                padx=(0, 18), pady=3)
-        widget.grid(row=self.row, column=1, sticky="w", pady=3)
-
-    def combo(self, var, values, parent=None, width=22):
-        return ttk.Combobox(parent or self.body, textvariable=var, values=values,
-                            state="readonly", width=width, style="M.TCombobox")
-
-    def scale(self, var, lo, hi, step):
         c = self.c
-        return tk.Scale(self.body, variable=var, from_=lo, to=hi, resolution=step,
-                        orient="horizontal", length=240, bg=c["bg"], fg=c["text"],
-                        troughcolor=c["meter_bg"], highlightthickness=0, bd=0,
-                        activebackground=c["highlight"], font=(self.app.font, 9))
+        tk.Label(self.body, text=title.upper(), bg=self.bg, fg=c["muted"],
+                 font=(self.app.font, 8, "bold"), anchor="w").pack(fill="x", padx=26,
+                                                                  pady=(14, 6))
+        card = RoundedFrame(self.body, fill=self.card_bg, radius=self.app.card_radius,
+                            border=c["border"] if c["border"] != self.bg else None,
+                            padx=0, pady=0, stretch=True)
+        card.pack(fill="x", padx=24)
+        tk.Frame(card.inner, bg=self.card_bg, height=6).pack(fill="x")
+        return card.inner
 
-    def spin(self, var, lo, hi):
-        c = self.c
-        return tk.Spinbox(self.body, textvariable=var, from_=lo, to=hi, width=6,
-                          bg=c["input_bg"], fg=c["text"], buttonbackground=c["input_bg"],
-                          insertbackground=c["text"], relief="flat", highlightthickness=1,
-                          highlightbackground=c["border"])
+    def field(self, card, label, widget, last=False):
+        if label:
+            tk.Label(card, text=label, bg=self.card_bg, fg=self.c["text"],
+                     font=(self.app.font, 10), anchor="w").pack(fill="x", padx=16, pady=(8, 6))
+        widget.pack(fill="x", padx=16, pady=(0 if label else 8, 14 if last else 6))
 
-    def radio(self, var, options):
+    def note(self, card, text, last=False):
+        tk.Label(card, text=text, bg=self.card_bg, fg=self.c["muted"], font=(self.app.font, 9),
+                 wraplength=round(500 * self.s), justify="left", anchor="w").pack(
+            fill="x", padx=16, pady=(2, 14 if last else 6))
+
+    def slider(self, card, label, var, lo, hi, step, last=False):
+        """Label with a number box and reset at the right, the slider below."""
+        c, app = self.c, self.app
+        head = tk.Frame(card, bg=self.card_bg)
+        head.pack(fill="x", padx=16, pady=(10, 2))
+        tk.Label(head, text=label, bg=self.card_bg, fg=c["text"], font=(app.font, 10),
+                 anchor="w").pack(side="left")
+        decimals = 0 if isinstance(var, tk.IntVar) else 2
+        NumberBox(head, var, lo, hi, colors=self.ctl, font=(app.font, 10), width=5,
+                  decimals=decimals, reset_to=var.get(), icons=app.icons,
+                  icon_size=app.icon_small_px, radius=app.button_radius).pack(side="right")
+        line = tk.Frame(card, bg=self.card_bg)
+        line.pack(fill="x", padx=16, pady=(0, 14 if last else 4))
+        fmt = (lambda v: str(int(v))) if decimals == 0 else (lambda v: f"{v:g}")
+        tk.Label(line, text=fmt(lo), bg=self.card_bg, fg=c["muted"],
+                 font=(app.font, 8)).pack(side="left")
+        tk.Label(line, text=fmt(hi), bg=self.card_bg, fg=c["muted"],
+                 font=(app.font, 8)).pack(side="right")
+        Slider(line, var, lo, hi, step, colors=c, scale=self.s).pack(
+            side="left", fill="x", expand=True, padx=6)
+
+    def dropdown(self, parent, var, values):
+        app = self.app
+        return Dropdown(parent, app.icons, variable=var, values=values, colors=self.ctl,
+                        font=(app.font, 10), radius=app.button_radius,
+                        icon_size=app.icon_small_px)
+
+    def button(self, parent, text, command, icon=None):
         c = self.c
-        frame = tk.Frame(self.body, bg=c["bg"])
+        return self.app.flat_button(parent, text, command, size=10, bg=self.ctl["input_bg"],
+                                    hover=c["chip_hover"], pady=7, icon=icon, stretch=False,
+                                    anchor="center", border=c["border"])
+
+    def radio(self, card, var, options):
+        app = self.app
+        row = tk.Frame(card, bg=self.card_bg)
         for label, value in options:
-            ttk.Radiobutton(frame, text=label, value=value, variable=var,
-                            style="M.TRadiobutton").pack(side="left", padx=(0, 14))
-        return frame
+            ChoiceButton(row, app.icons, text=label, variable=var, value=value, kind="radio",
+                         colors=self.ctl, font=(app.font, 10), size=app.icon_px,
+                         radius=app.button_radius).pack(side="left", padx=(0, 6))
+        return row
 
-    def check(self, var, text):
-        return ttk.Checkbutton(self.body, text=text, variable=var, style="M.TCheckbutton")
+    def check(self, parent, var, text):
+        app = self.app
+        return ChoiceButton(parent, app.icons, text=text, variable=var, kind="check",
+                            colors=self.ctl, font=(app.font, 10), size=app.icon_px,
+                            radius=app.button_radius)
 
     # actions -----------------------------------------------------------
     def _collect(self, p=None):
@@ -1825,12 +1952,17 @@ class SettingsDialog:
             messagebox.showinfo("Piper not installed", "Install it with:\n\npip install piper-tts",
                                 parent=self.win)
             return
+        if not self.dl_row_packed:
+            self.dl_row.pack(fill="x", padx=16, pady=(0, 6), after=self.voice_dd.master)
+            self.dl_row_packed = True
         if piper.is_installed(voice):
-            self.dl_label.configure(text="Already downloaded ✓")
+            self.dl_progress.pack_forget()
+            self.dl_label.pack(fill="x")
+            self.dl_label.configure(text="This voice is already downloaded.")
             return
         self.app.set_btn_enabled(self.download_btn, False)
-        self.dl_progress.grid(row=self.dl_label.grid_info()["row"], column=1, sticky="w")
-        self.dl_label.grid_forget()
+        self.dl_label.pack_forget()
+        self.dl_progress.pack(fill="x")
 
         def progress(frac):
             self.app.ui(lambda: self.win.winfo_exists() and self.dl_progress.configure(value=frac))
@@ -1846,15 +1978,15 @@ class SettingsDialog:
                 if not self.win.winfo_exists():
                     return
                 self.app.set_btn_enabled(self.download_btn, True)
-                row = self.dl_progress.grid_info().get("row")
-                self.dl_progress.grid_forget()
-                self.dl_label.grid(row=row, column=1, sticky="w")
+                self.dl_progress.pack_forget()
+                self.dl_label.pack(fill="x")
                 self.dl_label.configure(text=f"Download failed: {err}" if err
-                                        else "Downloaded ✓ — select Save to use it")
+                                        else "Downloaded. Select Save to use it.")
                 if not err:
                     old = self.piper_voice.get()
-                    new_label = "✓ " + old[2:]
+                    new_label = old.replace("  (download)", "")
                     self._piper_labels[new_label] = self._piper_labels.pop(old)
+                    self.voice_dd.set_values(list(self._piper_labels))
                     self.piper_voice.set(new_label)
                     if then_test:
                         self.test_voice()
@@ -1863,15 +1995,18 @@ class SettingsDialog:
 
         threading.Thread(target=work, daemon=True).start()
 
+    def _close(self):
+        self.win.destroy()
+
     def cancel(self):
         self.app.voice.configure(self.app.prefs)  # drop anything "Test voice" applied
-        self.win.destroy()
+        self._close()
 
     def save(self):
         old_theme = self.app.prefs.theme
         self._collect()
         self.win.grab_release()
-        self.win.destroy()
+        self._close()
         self.app.apply_settings(old_theme)
 
 

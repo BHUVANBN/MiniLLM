@@ -23,12 +23,13 @@ grounded in your documents and cite file and page), and talk to it with your voi
   - Replies are spoken sentence by sentence while they are generated.
   - **Hands-free mode**: after each spoken reply, MiniLLM listens again for the next question.
   - Speech recognition with **Whisper** (faster-whisper), fully offline. No PortAudio/PyAudio needed on Linux.
-- **System theme integration**: the desktop app follows the operating system's appearance. On
-  GNOME/Ubuntu it reads the installed GTK theme (e.g. Yaru, Adwaita): colours, accent colour,
-  corner radii, icon theme, fonts and text scaling, and applies changes while running. Built-in
-  dark and light themes are also available (**Ctrl+T** cycles system, dark and light).
-- **Three interfaces**: desktop app (Tkinter), web app (Gradio, with mic and spoken replies; also themed
-  after the desktop), terminal chat.
+- **System theme integration**: the desktop and web apps follow the operating system's appearance.
+  On GNOME/Ubuntu they read the installed GTK theme (e.g. Yaru, Adwaita): colours, accent colour,
+  corner radii, icon theme, fonts and text scaling, and apply changes while running. Built-in
+  dark and light themes are also available (**Ctrl+T** in the desktop app, the theme button in the
+  web app).
+- **Three interfaces**: desktop app (Tkinter), web app (Gradio) with the same layout, theme, icons
+  and voice features as the desktop app, and a terminal chat.
 
 ## Quick Start
 
@@ -85,8 +86,11 @@ Desktop app:
   (creativity, document chunks, conversation memory).
 - Microphone problems (overloaded or muted input) are reported in the voice bar; see Troubleshooting.
 
-Web app: record with the microphone input (the recording is sent when it is stopped) and enable
-**Read replies aloud**.
+The web app offers the same controls: the microphone button or **F2** records in the browser
+(recording ends after a pause or with **Done**), the recording is transcribed offline on the
+server, and **Read replies** and **Hands-free** work as in the desktop app. Browsers allow
+microphone access only on `http://localhost`/`127.0.0.1` or over HTTPS. Web shortcuts: Enter,
+Shift+Enter, F2, Esc, **Alt+N** (new chat) and **Ctrl+,** (settings).
 
 ## Desktop Shortcuts
 
@@ -99,15 +103,15 @@ Web app: record with the microphone input (the recording is sent when it is stop
 | Ctrl+E | export chat | Ctrl+T | cycle theme (system, dark, light) |
 | Ctrl+, | settings | Ctrl+L | focus the input |
 
-Right-click a saved chat in the sidebar to rename, export or delete it. Right-click (or double-click) one of your own messages to copy it or to edit and resend it.
+Each saved chat in the sidebar has a three-dot menu (also available by right-click) to rename, export or delete it. In the web app, the three-dot menu offers Rename and Delete. Right-click (or double-click) one of your own messages to copy it or to edit and resend it.
 
 ## Interfaces at a Glance
 
 | Action | Desktop | Web | Terminal |
 |---|---|---|---|
-| Load a file / folder | Open file… / Open folder… | Upload, or type a path | `/load <path>` |
-| Chat about documents | Documents (automatic after loading) | Document chat | `/mode doc` |
-| Normal chat | Chat | General chat | `/mode general` |
+| Load a file / folder | Open file… / Open folder… | Open file… / Open folder… (upload) | `/load <path>` |
+| Chat about documents | Documents (automatic after loading) | Documents (automatic after loading) | `/mode doc` |
+| Normal chat | Chat | Chat | `/mode general` |
 | New conversation | New chat | New chat | `/clear` |
 | Switch model | Model drop-down (*Other model…* accepts any name; missing models are offered for download) | Model drop-down and Download | `--model mistral` |
 
@@ -139,7 +143,9 @@ voice_chat.py          Mic capture + voice activity detection, Whisper STT, Pipe
 app_state.py           Saved settings and conversations (~/.minillm)
 system_theme.py        Reads the desktop theme (GTK colours, accent, radii, icon theme, fonts, text scale) and watches for changes
 ui_kit.py              Desktop icon-theme loader (SVG rendered to cached PNG) and anti-aliased rounded widgets for Tk
-web_app.py             Web app (Gradio 5/6) with voice
+web_app.py             Web app (Gradio 5/6): desktop layout, browser voice input, spoken replies
+web_theme.py           Builds the web app's stylesheet from the desktop theme (palettes, radii, fonts, icons)
+assets/web_client.js   Web app browser script: theme mode, microphone recording, replies, shortcuts
 run_minillm.sh         Launcher (venv, CPU PyTorch, Ollama start + model pull, voice setup, menu shortcut)
 assets/                App icon
 tests/                 Pytest suite (fake models and audio; no Ollama or microphone needed)
@@ -171,6 +177,10 @@ pytest -q
 - **"The microphone sends no sound"**: the input is muted or the wrong device is selected
   (GNOME: Settings > Sound > Input; in MiniLLM: Settings > Microphone).
 - **Synthetic-sounding voice**: select *Piper neural voice* in Settings and download a voice.
+- **Web app: microphone access denied**: allow the microphone for the page in the browser's site
+  settings. Browsers allow microphone access only on `localhost`/`127.0.0.1` or over HTTPS.
+- **Web app: replies are not spoken**: browsers block audio until the page has been clicked once;
+  click anywhere on the page, then use **Read aloud** or enable **Read replies**.
 - **Outdated icons after an icon theme change**: delete the icon cache `~/.cache/minillm/icons`
   and restart. Where no icon theme is available (Windows, macOS), text symbols are used.
 - **Logs**: written to `universal_chatbot.log` in the application directory.
