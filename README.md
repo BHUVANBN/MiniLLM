@@ -1,6 +1,9 @@
 
 
 
+
+
+
 # MiniLLM - Offline AI Assistant (Ollama + RAG + Voice)
 
 MiniLLM is a fully offline AI assistant. Chat with a local Large Language Model via
@@ -8,7 +11,7 @@ MiniLLM is a fully offline AI assistant. Chat with a local Large Language Model 
 grounded in your documents and cite file and page), and talk to it with your voice.
 
 ## Demo
-https://github.com/user-attachments/assets/ee192492-6831-45e5-b32d-4bc044d13b73
+https://github.com/user-attachments/assets/1c730e59-4794-4c4a-b828-2cd66ff95dfe
 
 ## Features
 
